@@ -12,3 +12,6 @@ opencode.json
 node_modules/
 .venv/
 .pnpm-store/
+# Lo que Python y setuptools dejan al correr o instalar; nunca es código.
+__pycache__/
+*.egg-info/
