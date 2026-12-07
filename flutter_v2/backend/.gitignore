@@ -1,4 +1,0 @@
-.venv/
-# Lo que Python y setuptools dejan al correr o instalar; nunca es código.
-__pycache__/
-*.egg-info/
