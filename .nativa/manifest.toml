@@ -29,7 +29,7 @@ docker = "docker-compose"      # con Docker: docker-compose.yml + docker-compose
 # Versiones exactas: las mismas que usan los Dockerfiles de producción.
 # TODO: confirma los parches contra los Dockerfiles (python:3.12.x, node:22.x).
 [tools]
-python = "3.12.8"
+python = "3.12"
 uv = "0.7.12"
 node = "22.12.0"
 pnpm = "10.12.1"               # = packageManager de package.json
