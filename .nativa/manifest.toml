@@ -1,0 +1,155 @@
+# Manifest de Nativa para natvo (v3, TOML).
+# Lo lee nativa-agent; el usuario no lo edita.
+#
+# Dos tipos de piezas:
+#   services   → código del proyecto que Nativa arranca (kind = web | worker | job)
+#   resources  → infraestructura que Nativa provisiona (postgres, redis…)
+#
+# Reglas:
+#   - [tools] define VERSIONES (única fuente de verdad); cada servicio
+#     declara en `tools` cuáles usa.
+#   - `needs` acepta nombres de services y de resources (un solo grafo).
+#   - [env] global solo para valores compartidos; el env de un servicio lo sobrescribe.
+#   - Placeholders:
+#       {host} {port}                       bind del propio servicio (solo kind = web)
+#       {services.<x>.url|host|port}        servicios web (URL alcanzable desde el navegador)
+#       {resources.<x>.url|host|port}       resources (URL con credenciales, desde el vault)
+#       {args}                              argumentos de add/remove/migration.create
+#   - {host}/{port} según runtime:
+#       local (mise):  host = 127.0.0.1, puerto libre asignado por sesión
+#       docker:        host = 0.0.0.0,   puerto del contenedor
+
+version = 3
+name = "natvo"
+
+[runtime]
+local = "mise"                 # sin Docker: tools de mise + Postgres embebido
+docker = "docker-compose"      # con Docker: docker-compose.yml + docker-compose.dev.yml
+
+# Versiones exactas: las mismas que usan los Dockerfiles de producción.
+# TODO: confirma los parches contra los Dockerfiles (python:3.12.x, node:22.x).
+[tools]
+python = "3.12"
+uv = "0.7.12"
+node = "22.12.0"
+pnpm = "10.12.1"               # = packageManager de package.json
+
+# Valores compartidos por todos los servicios (hoy ninguno).
+[env]
+
+# ═══════════════════════════════════════════════════════════ resources
+# Healthcheck y aislamiento los pone el agente según el engine.
+
+[resources.db]
+engine = "postgres"
+version = "18"
+driver = "postgresql+psycopg2"   # esquema de {resources.db.url}
+
+[resources.db.docker]
+compose_service = "db"
+port = 5432
+
+# Ejemplo para cuando haya Celery:
+# [resources.cache]
+# engine = "redis"
+# version = "7"
+#
+# [resources.cache.docker]
+# compose_service = "redis"
+# port = 6379
+
+# ═══════════════════════════════════════════════════════════ services
+
+# ─────────────────────────────────────────────────────────── backend
+[services.backend]
+kind = "web"
+path = "backend"
+lockfile = "uv.lock"
+tools = ["python", "uv"]
+needs = ["db"]
+secrets = ["SECRET_KEY"]       # solo nombres; los valores viven en el keychain / vault
+
+[services.backend.env]
+DATABASE_URL = "{resources.db.url}"
+PROJECT_NAME = "Natvo"
+API_V1_PREFIX = "/api/v1"
+ACCESS_TOKEN_EXPIRE_MINUTES = "30"
+ALGORITHM = "HS256"
+UV_PYTHON_DOWNLOADS = "never"
+
+[services.backend.commands]
+install = "uv sync --frozen"
+add = "uv add {args}"
+remove = "uv remove {args}"
+migrate = "uv run alembic upgrade head"
+"migration.create" = "uv run alembic revision --autogenerate -m {args}"
+"migration.status" = "uv run alembic current"
+test = "uv run pytest -q"
+start = "uv run uvicorn app.main:app --reload --host {host} --port {port}"
+
+[services.backend.health]
+type = "http"
+path = "/health"
+expect_status = [200]
+timeout_ms = 2000
+interval_ms = 3000
+retries = 3
+start_period_ms = 120000
+
+[services.backend.docker]
+compose_service = "backend"
+port = 8000
+
+# ─────────────────────────────────────────────────────────── frontend
+[services.frontend]
+kind = "web"
+path = "frontend"
+lockfile = "pnpm-lock.yaml"
+tools = ["node", "pnpm"]
+needs = ["backend"]
+
+[services.frontend.env]
+VITE_API_URL = "{services.backend.url}"
+
+[services.frontend.commands]
+install = "pnpm install --frozen-lockfile"
+add = "pnpm add {args}"
+remove = "pnpm remove {args}"
+build = "pnpm run build"
+lint = "pnpm run lint"
+# vite directo: `pnpm run dev` arranca en 5173 e ignora el puerto
+start = "pnpm exec vite --host {host} --port {port} --strictPort"
+
+[services.frontend.health]
+type = "http"
+path = "/"
+expect_status = [200]
+timeout_ms = 2000
+interval_ms = 3000
+retries = 3
+start_period_ms = 60000
+
+[services.frontend.docker]
+compose_service = "frontend"
+port = 3000
+
+# ─────────────────────────────────────────────────────────── worker (ejemplo)
+# Celery: mismo código que backend, sin puerto. health = el proceso sigue vivo.
+#
+# [services.worker]
+# kind = "worker"
+# path = "backend"
+# lockfile = "uv.lock"
+# tools = ["python", "uv"]
+# needs = ["db", "cache"]
+# secrets = ["SECRET_KEY"]
+#
+# [services.worker.env]
+# DATABASE_URL = "{resources.db.url}"
+# CELERY_BROKER_URL = "{resources.cache.url}"
+#
+# [services.worker.commands]
+# start = "uv run celery -A app.worker worker -l info"
+#
+# [services.worker.docker]
+# compose_service = "worker"
